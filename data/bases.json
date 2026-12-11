@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "note": "离线示例基准价库。数值为示例占位数据，不是实时市价，仅用于断网兜底与算法演示。要拿到真实行情，请在「设置」里填入你自己的行情代理端点（见 README 第 5 节）。",
+    "sample": true,
+    "currency": "chaos",
+    "updated": "2026-12-11",
+    "league": "示例联赛"
+  },
+  "bases": [
+    { "id": "voyager_wand", "en": "Vaal Orb Sustained Wand", "zh": "瓦尔秘术魔杖", "category": "wand", "zh_category": "法杖", "base_chaos": 42, "ilvl_min": 83 },
+    { "id": "prophet_wand", "en": "Demon's Horn", "zh": "恶魔之角", "category": "wand", "zh_category": "法杖", "base_chaos": 8, "ilvl_min": 83 },
+    { "id": "sceptre_maligaro", "en": "Hubris", "zh": "傲慢", "category": "sword_onehand", "zh_category": "单手剑", "base_chaos": 120, "ilvl_min": 75, "unique": true },
+    { "id": "kaoms_heart", "en": "Kaom's Heart", "zh": "阔努之心", "category": "body", "zh_category": "胸甲", "base_chaos": 55, "ilvl_min": 70, "unique": true },
+    { "id": "headhunter", "en": "Headhunter", "zh": "首席猎人", "category": "belt", "zh_category": "腰带", "base_chaos": 980, "ilvl_min": 70, "unique": true },
+    { "id": "mageblood", "en": "Mageblood", "zh": "法术之血", "category": "belt", "zh_category": "腰带", "base_chaos": 3400, "ilvl_min": 70, "unique": true },
+    { "id": "magebane_ring", "en": "Prism Ring", "zh": "棱镜戒指", "category": "ring", "zh_category": "戒指", "base_chaos": 26, "ilvl_min": 80 },
+    { "id": "two_stone_ring", "en": "Two-Stone Ring", "zh": "双石戒指", "category": "ring", "zh_category": "戒指", "base_chaos": 14, "ilvl_min": 80 },
+    { "id": "prosperous_nails", "en": "Prosperous Nails", "zh": "兴旺指甲", "category": "gloves", "zh_category": "手套", "base_chaos": 6, "ilvl_min": 83 },
+    { "id": "astral_plate", "en": "Astral Plate", "zh": "星芒铠甲", "category": "body", "zh_category": "胸甲", "base_chaos": 5, "ilvl_min": 83 },
+    { "id": "vaal_regalia", "en": "Vaal Regalia", "zh": "瓦尔礼仪之袍", "category": "body", "zh_category": "胸甲", "base_chaos": 9, "ilvl_min": 83 },
+    { "id": "chaos_rose", "en": "Chaos Rose", "zh": "混沌玫瑰", "category": "ring", "zh_category": "戒指", "base_chaos": 70, "ilvl_min": 80 },
+    { "id": "voidwolf", "en": "Voidbattery", "zh": "虚空电池", "category": "staff", "zh_category": "长杖", "base_chaos": 30, "ilvl_min": 83 },
+    { "id": "exactly_prophet", "en": "Exemplar Spangenhelm", "zh": "典范盔", "category": "helmet", "zh_category": "头盔", "base_chaos": 4, "ilvl_min": 83 },
+    { "id": "six_link_body", "en": "Six-Link Astral Plate", "zh": "六连星芒铠甲", "category": "body", "zh_category": "胸甲", "base_chaos": 22, "ilvl_min": 83, "note": "六连为最高价值连线形态" },
+    { "id": "bottle_breach", "en": "Breach-Scaralled Map (Tier 16)", "zh": "裂痕地图 T16", "category": "map", "zh_category": "地图", "base_chaos": 5, "ilvl_min": 84 }
+  ]
+}
