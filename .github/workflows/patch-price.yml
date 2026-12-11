@@ -1,6 +1,7 @@
 name: patch-price
 
 # 一次性补丁：把 priceAll 改为「本地估值 + 交易站真实挂单价」，跑完自删。
+# 重试触发：文件已就位。
 on:
   push:
     paths:
