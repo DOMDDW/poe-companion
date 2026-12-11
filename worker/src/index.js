@@ -1,24 +1,26 @@
 /**
  * 流放配装台 · 行情代理（Cloudflare Worker）
  *
- * 为什么要这一层：pathofexile.com 与 poe.ninja 都不返回 CORS 头（前者还带 Cloudflare 校验），
- * 浏览器直连必然失败。代理统一出口，顺便做 TTL 缓存，避免把用户 IP 打进限流名单。
+ * 为什么要这一层：pathofexile.com 不返回 CORS 头，浏览器无法直连官方交易站。
+ *
+ * 数据源（2026-12 实测）：
+ *   - 流放 1：官方交易站 /api/trade/**（按名字查暗金挂单，能取到真实成交区间）
+ *   - 通货换算：/api/trade/exchange/**（神圣 ↔ 混沌，取中位）
+ *   - 流放 2：/api/trade2/** 对匿名请求一律返回 0 条（需登录会话），
+ *     这里明确返回 501 + 说明，前端据此显示「需手动定价」，绝不编价。
  *
  * 端点：
- *   GET /health
- *   GET /currency?game=poe1|poe2&league=xxx
- *   GET /uniques?game=poe1|poe2&league=xxx&type=all
- *   GET /pob/:code                 pobb.in 短码 → 完整导出码
- *
- * 说明：PoE2 的经济接口路径与 PoE1 不同，且随时可能调整；这里对 PoE2 做了
- * 多路径尝试，全部失败时返回明确的 502 + 上游状态，前端会显示「取不到行情」而不是假数据。
+ *   GET /health?game=poe1|poe2
+ *   GET /leagues?game=poe1
+ *   GET /rate?league=Standard
+ *   GET /price?game=poe1&league=Standard&name=Kaom's%20Heart
+ *   GET /prices?game=poe1&league=Standard&names=a||b||c
+ *   GET /pob/:code            pobb.in 短码 → 完整导出码
  */
 
-const UA = "PoeCompanionCN/1.0 (personal build price helper)";
-const NINJA = "https://poe.ninja/api/data";
+const UA = "PoeCompanionCN/1.1 (personal build price helper; github.com/DOMDDW)";
 const TRADE = "https://www.pathofexile.com/api/trade";
-
-const UNIQUE_TYPES = ["UniqueArmour", "UniqueWeapon", "UniqueAccessory", "UniqueFlask", "UniqueJewel"];
+const TRADE2 = "https://www.pathofexile.com/api/trade2";
 
 const cache = new Map();
 const now = () => Date.now();
@@ -28,8 +30,8 @@ function withCache(key, ttl, producer) {
   if (hit && now() - hit.at < ttl) return Promise.resolve(hit.data);
   return producer().then((data) => {
     cache.set(key, { at: now(), ttl, data });
-    if (cache.size > 150) {
-      [...cache.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, 75).forEach(([k]) => cache.delete(k));
+    if (cache.size > 300) {
+      [...cache.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, 150).forEach(([k]) => cache.delete(k));
     }
     return data;
   });
@@ -49,11 +51,21 @@ function json(data, status, env, cacheControl = "no-store") {
   });
 }
 
-async function upstream(url) {
-  const res = await fetch(url, { headers: { "User-Agent": UA, Accept: "application/json" }, cf: { cacheTtl: 0 } });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function req(url, init = {}) {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      "User-Agent": UA,
+      "Accept": "application/json",
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...(init.headers || {})
+    }
+  });
   const text = await res.text();
   let data;
-  try { data = JSON.parse(text); } catch { data = text.slice(0, 200); }
+  try { data = JSON.parse(text); } catch { data = { raw: text.slice(0, 200) }; }
   if (!res.ok) {
     const err = new Error(`上游 ${res.status}`);
     err.status = res.status;
@@ -63,88 +75,92 @@ async function upstream(url) {
   return data;
 }
 
-/** PoE1 走已验证的路径；PoE2 依次尝试几种常见的经济接口形态 */
-async function currencyOverview(game, league) {
-  const q = (s) => `${NINJA}/${s}${league ? `?league=${encodeURIComponent(league)}&type=Currency` : "?type=Currency"}`;
-  const candidates = game === "poe2"
-    ? [`currencyoverview?league=${encodeURIComponent(league || "Standard")}&type=Currency&game=poe2`,
-       `poe2/currencyoverview?league=${encodeURIComponent(league || "Standard")}&type=Currency`]
-    : [q("currencyoverview").replace(NINJA + "/", "")];
+const leagueOrDefault = (league, env) => (league || env.DEFAULT_LEAGUE || "Standard").trim();
 
-  let lastErr = null;
-  for (const path of candidates) {
-    try {
-      const data = await upstream(`${NINJA}/${path}`);
-      return normalizeCurrency(data, league);
-    } catch (e) { lastErr = e; }
-  }
-  const err = new Error(lastErr ? `行情接口不可用（${lastErr.message}）` : "行情接口不可用");
-  err.status = 502;
-  err.body = lastErr?.body || null;
-  throw err;
+/** 只收混沌石定价的挂单，避免把「1.2 神圣」当成 1.2 混沌 */
+const searchBody = (name) => ({
+  query: {
+    status: { option: "online" },
+    name,
+    stats: [{ type: "and", filters: [] }],
+    filters: { trade_filters: { filters: { price: { option: "chaos" } } } }
+  },
+  sort: { price: "asc" }
+});
+
+function median(nums) {
+  if (!nums.length) return null;
+  const s = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
-function normalizeCurrency(data, league) {
-  const lines = (data.lines || []).map((l) => ({
-    name: l.currencyTypeName,
-    chaos: l.chaosEquivalent ?? (l.pay?.value ? 1 / l.pay.value : null),
-    sample: l.pay?.count ?? l.receive?.count ?? 0
-  }));
-  const get = (n) => lines.find((l) => l.name === n) || null;
+/** 单件暗金：搜索 → 取前 10 条 → 拉详情 → 算混沌中位 */
+async function priceUnique(game, league, name) {
+  if (game === "poe2") {
+    const err = new Error("流放 2 交易站不接受匿名查询，暂无法自动取价");
+    err.status = 501;
+    throw err;
+  }
+  const search = await req(`${TRADE}/search/${encodeURIComponent(league)}`, {
+    method: "POST",
+    body: JSON.stringify(searchBody(name))
+  });
+  if (!search.result || !search.result.length) {
+    return { name, chaos: null, sample: 0, low: null, high: null, total: 0, league };
+  }
+  const ids = search.result.slice(0, 10);
+  await sleep(120);
+  const fetched = await req(`${TRADE}/fetch/${ids.join(",")}?query=${search.id}`);
+  const prices = [];
+  for (const entry of fetched.result || []) {
+    const p = entry.listing?.price;
+    if (!p) continue;
+    if (p.currency === "chaos") prices.push(p.amount);
+  }
+  const mid = median(prices);
   return {
-    league: data.league || league || "",
-    divine: get("Divine Orb"),
-    chaos: get("Chaos Orb"),
-    lines: lines.slice(0, 80),
-    updated: new Date(now()).toISOString()
+    name,
+    chaos: mid == null ? null : Math.round(mid),
+    sample: prices.length,
+    low: prices.length ? Math.round(Math.min(...prices)) : null,
+    high: prices.length ? Math.round(Math.max(...prices)) : null,
+    total: search.total || 0,
+    league
   };
 }
 
-async function uniqueType(game, league, type) {
-  const base = `${NINJA}/itemoverview?` + (league ? `league=${encodeURIComponent(league)}&` : "") + `type=${encodeURIComponent(type)}` + (game === "poe2" ? "&game=poe2" : "");
-  const data = await upstream(base);
-  return (data.lines || []).map((l) => ({
-    name: l.name,
-    baseType: l.baseType || "",
-    chaos: l.chaosValue ?? null,
-    divine: l.divineValue ?? null,
-    count: l.count ?? 0,
-    variant: l.variant || ""
-  })).filter((x) => x.name && Number.isFinite(x.chaos));
-}
-
-async function uniquesMerged(game, league, type) {
-  const types = type && type !== "all" ? [type] : UNIQUE_TYPES;
-  const settled = await Promise.allSettled(types.map((t) => uniqueType(game, league, t)));
-  const rows = [];
-  for (const s of settled) if (s.status === "fulfilled") rows.push(...s.value);
-  if (!rows.length) {
-    const first = settled.find((s) => s.status === "rejected");
-    const err = new Error("未取到暗金行情" + (first ? `（${first.reason?.message || ""}）` : ""));
-    err.status = 502;
+/** 通货兑换：1 神圣 = 多少混沌（取挂单中位） */
+async function divineRate(game, league) {
+  if (game === "poe2") {
+    const err = new Error("流放 2 通货比价同样需要登录会话");
+    err.status = 501;
     throw err;
   }
-
-  const byName = new Map();
-  for (const r of rows) {
-    const list = byName.get(r.name) || [];
-    list.push(r);
-    byName.set(r.name, list);
+  const data = await req(`${TRADE}/exchange/${encodeURIComponent(league)}`, {
+    method: "POST",
+    body: JSON.stringify({
+      query: { status: { option: "online" }, have: ["divine"], want: ["chaos"] },
+      sort: { have: "asc" },
+      engine: "new"
+    })
+  });
+  const rates = [];
+  for (const offer of Object.values(data.result || {})) {
+    const o = offer.listing?.offers?.[0];
+    if (!o) continue;
+    // 对方出混沌、要神圣：1 神圣 ≈ 混沌数量 / 神圣数量
+    if (o.exchange.currency === "divine" && o.item.currency === "chaos") {
+      rates.push(o.item.amount / Math.max(1, o.exchange.amount));
+    }
   }
-  const items = {};
-  for (const [name, list] of byName) {
-    const sorted = [...list].sort((a, b) => a.chaos - b.chaos);
-    const mid = sorted[Math.floor(sorted.length / 2)];
-    items[name] = {
-      chaos: mid.chaos,
-      divine: mid.divine,
-      low: sorted[0].chaos,
-      high: sorted[sorted.length - 1].chaos,
-      variants: sorted.length,
-      sample: sorted.reduce((n, x) => n + (x.count || 0), 0)
-    };
-  }
-  return { league: league || "", items, rows: rows.length, updated: new Date(now()).toISOString() };
+  const mid = median(rates);
+  return {
+    league,
+    divineInChaos: mid == null ? null : Math.round(mid),
+    sample: rates.length,
+    updated: new Date(now()).toISOString()
+  };
 }
 
 async function pobFull(code) {
@@ -164,24 +180,66 @@ export default {
 
     if (env.PROXY_TOKEN) {
       const auth = request.headers.get("Authorization") || "";
-      if (auth !== "Bearer " + env.PROXY_TOKEN) return json({ error: "unauthorized" }, 401, env);
+      const token = url.searchParams.get("token") || auth.replace(/^Bearer\s+/i, "");
+      if (token !== env.PROXY_TOKEN) return json({ error: "unauthorized" }, 401, env);
     }
 
     const game = (url.searchParams.get("game") || "poe1") === "poe2" ? "poe2" : "poe1";
-    const league = (url.searchParams.get("league") || env.DEFAULT_LEAGUE || "").trim();
+    const league = leagueOrDefault(url.searchParams.get("league"), env);
 
     try {
-      if (path === "/health") return json({ ok: true, game, ts: new Date(now()).toISOString() }, 200, env);
+      if (path === "/health") {
+        const out = { ok: true, game, league, ts: new Date(now()).toISOString() };
+        try {
+          const lg = await req(`${TRADE}/data/leagues`);
+          out.poe1Leagues = (lg.result || []).length;
+          out.poe1 = true;
+        } catch (e) {
+          out.poe1 = false;
+          out.poe1Error = e.message;
+        }
+        out.poe2 = false;
+        out.poe2Note = "流放 2 交易站需登录会话，本项目不做自动取价";
+        return json(out, 200, env);
+      }
 
-      if (path === "/currency") {
-        const data = await withCache(`cur:${game}:${league}`, 10 * 60e3, () => currencyOverview(game, league));
+      if (path === "/leagues") {
+        const data = await withCache(`leagues:${game}`, 60 * 60e3, async () => {
+          const lg = await req(`${game === "poe2" ? TRADE2 : TRADE}/data/leagues`);
+          return (lg.result || []).map((l) => l.id);
+        });
+        return json({ game, leagues: data }, 200, env, "public, max-age=1800");
+      }
+
+      if (path === "/rate") {
+        const data = await withCache(`rate:${game}:${league}`, 10 * 60e3, () => divineRate(game, league));
         return json(data, 200, env, "public, max-age=300");
       }
 
-      if (path === "/uniques") {
-        const type = url.searchParams.get("type") || "all";
-        const data = await withCache(`uni:${game}:${league}:${type}`, 20 * 60e3, () => uniquesMerged(game, league, type));
+      if (path === "/price") {
+        const name = (url.searchParams.get("name") || "").trim();
+        if (!name) return json({ error: "缺少 name" }, 400, env);
+        const data = await withCache(`p:${game}:${league}:${name}`, 15 * 60e3, () => priceUnique(game, league, name));
         return json(data, 200, env, "public, max-age=600");
+      }
+
+      if (path === "/prices") {
+        const names = (url.searchParams.get("names") || "").split("||").map((s) => s.trim()).filter(Boolean).slice(0, 20);
+        if (!names.length) return json({ error: "缺少 names" }, 400, env);
+        const items = {};
+        let failed = 0;
+        for (const name of names) {
+          try {
+            const one = await withCache(`p:${game}:${league}:${name}`, 15 * 60e3, () => priceUnique(game, league, name));
+            items[name] = one;
+          } catch (e) {
+            failed++;
+            items[name] = { name, chaos: null, error: e.message };
+            if (e.status === 429) break; // 被限流就不再硬打
+          }
+          await sleep(260);
+        }
+        return json({ league, items, failed, updated: new Date(now()).toISOString() }, 200, env, "public, max-age=300");
       }
 
       if (path.startsWith("/pob/")) {
@@ -189,8 +247,6 @@ export default {
         const data = await withCache("pob:" + code, 60 * 60e3, () => pobFull(code));
         return json(data, 200, env, "public, max-age=3600");
       }
-
-      if (path === "/trade/search") return json({ error: "当前版本未启用交易搜索", hint: `可用 ${TRADE}/search 手动查` }, 501, env);
 
       return json({ error: "未知端点", path }, 404, env);
     } catch (e) {
