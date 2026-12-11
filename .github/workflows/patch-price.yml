@@ -1,0 +1,31 @@
+name: patch-price
+
+# 一次性补丁：把 priceAll 改为「本地估值 + 交易站真实挂单价」，跑完自删。
+on:
+  push:
+    paths:
+      - ".github/workflows/patch-price.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 打补丁
+        run: |
+          python3 tools/patch-price.py
+          node --check app.js && echo "语法 OK"
+          grep -c "交易站 · 混沌挂单中位价" app.js
+
+      - name: 提交并自删
+        run: |
+          git config user.name "poe-companion-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git rm -q tools/patch-price.py .github/workflows/patch-price.yml
+          git add -A
+          if git diff --cached --quiet; then echo "无变更"; else git commit -m "feat: 暗金价改走官方交易站真实挂单"; git push; fi
