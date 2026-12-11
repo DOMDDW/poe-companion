@@ -1,0 +1,15 @@
+{
+  "name": "流放配装台（非官方）",
+  "short_name": "配装台",
+  "description": "流放之路 1 / 2 的 PoB 构筑导入、装备总价与天赋树规划（非官方社区工具）",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#12100d",
+  "theme_color": "#12100d",
+  "lang": "zh-CN",
+  "icons": [
+    { "src": "./icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
