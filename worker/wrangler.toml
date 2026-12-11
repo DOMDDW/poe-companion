@@ -1,0 +1,8 @@
+name = "poe-companion-market"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+DEFAULT_LEAGUE = ""
+# ALLOW_ORIGIN = "https://domddw.github.io"
+# 需要限制调用方时：wrangler secret put PROXY_TOKEN，前端设置里再填同一个 token
