@@ -1,6 +1,7 @@
 name: publish-gh-pages
 
 # 把 main 的内容原样推一份到 gh-pages 分支，供 Pages 以“分支 + 根目录”方式发布。
+# 注意：Pages 发布源必须选 gh-pages 分支（选 main 会带上 .github 与工作流）。
 on:
   push:
     branches: [main]
