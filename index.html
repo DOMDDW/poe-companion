@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>流放配装台 · PoE1 / PoE2</title>
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icons/icon.svg">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">流放配装台<small>PoE 1 / 2 构筑与总价</small></div>
+  <div class="game-switch" id="game-switch">
+    <button class="game" data-game="poe1">流放 1</button>
+    <button class="game" data-game="poe2">流放 2</button>
+  </div>
+</header>
+
+<nav class="tabs">
+  <button class="tab active" data-view="build">构筑</button>
+  <button class="tab" data-view="tree">天赋树</button>
+  <button class="tab" data-view="more">更多</button>
+</nav>
+
+<main>
+  <section class="view active" id="view-build">
+    <div class="card">
+      <p class="hint">粘贴 PoB 分享码（PoB / PoB2 都认），导入后自动列出装备并汇总总价。</p>
+      <textarea id="pob-input" rows="4" placeholder="粘贴 PoB 分享码，例如 eNq9...（完整长码）"></textarea>
+      <div class="row">
+        <button class="primary" id="btn-import">导入构筑</button>
+        <button id="btn-new">新建空白</button>
+        <button id="btn-sample">示例</button>
+      </div>
+      <div id="import-status" class="hint"></div>
+    </div>
+
+    <div class="card" id="build-card" hidden>
+      <div class="build-head">
+        <div>
+          <div class="build-title" id="build-title">未命名构筑</div>
+          <div class="build-meta" id="build-meta"></div>
+        </div>
+        <button id="btn-save">存到构筑库</button>
+      </div>
+      <div class="total">
+        <span class="total-label">BD 总价</span>
+        <span class="total-num" id="build-total">—</span>
+        <span class="total-note" id="build-total-note"></span>
+      </div>
+      <div id="item-list" class="items"></div>
+      <div class="row">
+        <button id="btn-reprice">按行情重算</button>
+        <button id="btn-copy-json">复制清单</button>
+      </div>
+    </div>
+
+    <div class="card" id="skill-card" hidden>
+      <h3>技能</h3>
+      <div id="skill-list" class="chip-wrap"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-tree">
+    <div class="tree-toolbar">
+      <div class="tree-row">
+        <select id="sel-class"></select>
+        <select id="sel-asc"></select>
+      </div>
+      <div class="tree-row">
+        <button id="btn-zin">＋</button>
+        <button id="btn-zout">－</button>
+        <button id="btn-fit">适配</button>
+        <button id="btn-clear">清空</button>
+        <span class="count" id="alloc-count">已点 0</span>
+      </div>
+      <div class="tree-row">
+        <input id="tree-search" placeholder="搜天赋（中文/英文都行）">
+        <span class="count" id="tree-search-count"></span>
+      </div>
+    </div>
+    <div class="tree-wrap">
+      <canvas id="tree-canvas"></canvas>
+      <div class="tree-overlay" id="tree-hint"></div>
+    </div>
+    <div class="node-info" id="node-info"></div>
+    <div class="card"><div class="tree-stats" id="tree-stats"></div></div>
+  </section>
+
+  <section class="view" id="view-more">
+    <div class="card">
+      <h3>行情代理</h3>
+      <p class="hint">官方交易站和 poe.ninja 都不允许浏览器直连。配好代理后，暗金价格和通货换算才会走实时数据；没配就只显示离线估算，不会编造价格。</p>
+      <label class="field"><span>代理端点</span><input id="set-proxy" placeholder="https://xxx.workers.dev"></label>
+      <label class="field"><span>赛季</span><input id="set-league" placeholder="留空 = 默认赛季"></label>
+      <div class="row">
+        <button id="btn-test-proxy">测试连接</button>
+        <button id="btn-refresh">刷新行情缓存</button>
+      </div>
+      <div class="hint" id="proxy-status">未配置代理。</div>
+    </div>
+
+    <div class="card">
+      <h3>构筑库</h3>
+      <div id="build-list" class="items"></div>
+      <div class="row">
+        <button id="btn-export">导出全部数据</button>
+        <button id="btn-import-file">导入备份</button>
+        <input type="file" id="file-import" accept="application/json" hidden>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>口径说明</h3>
+      <ul class="plain">
+        <li>总价 = 各部位价格之和；每件都能手动改价，改完即时重算。</li>
+        <li>暗金价取挂单中位数，不等于成交价；稀有装备按词缀权重给量级估算。</li>
+        <li>不做 PoB 级伤害计算，天赋树只做点数统计与连通校验。</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast"></div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
