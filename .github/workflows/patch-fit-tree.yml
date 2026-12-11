@@ -1,0 +1,30 @@
+name: patch-fit-tree
+
+# 一次性补丁：把 fitTree 改为按真实节点范围适配，跑完自删。
+on:
+  push:
+    paths:
+      - ".github/workflows/patch-fit-tree.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 打补丁
+        run: |
+          python3 tools/patch-fit-tree.py
+          node --check app.js && echo "语法 OK"
+
+      - name: 提交并自删工作流
+        run: |
+          git config user.name "poe-companion-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git rm -q tools/patch-fit-tree.py .github/workflows/patch-fit-tree.yml
+          git add -A
+          if git diff --cached --quiet; then echo "无变更"; else git commit -m "fix: 天赋树按真实节点范围适配视图"; git push; fi
