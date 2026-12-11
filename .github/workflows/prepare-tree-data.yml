@@ -1,46 +1,58 @@
 name: prepare-tree-data
 
-# 天赋树数据 8MB，MCP 文本接口无法直接推送，由本工作流一次性拉取并提交。
-# 跑完即可删除本文件。
+# 天赋树数据 8MB，MCP 文本接口无法直接推送，由本工作流手动拉取并提交。
+# 安全约束：
+#   - 只允许手动触发，避免普通提交意外运行写权限工作流；
+#   - 上游数据固定到具体 commit，不跟随 dev 分支或浮动 tag；
+#   - 只更新 data/tree，不再从其他仓库拉取可执行 JS。
 on:
-  push:
-    paths:
-      - ".github/workflows/prepare-tree-data.yml"
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: prepare-tree-data
+  cancel-in-progress: false
+
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: 取流放 1 天赋树（GGG 3.30 导出）
+      - name: 取流放 1 天赋树（GGG 3.30 导出，固定 commit）
         run: |
+          set -euo pipefail
           mkdir -p data/tree
-          curl -fsSL "https://cdn.jsdelivr.net/gh/grindinggear/skilltree-export@3.30.0/data.json" -o data/tree/poe1-3.30.json
+          curl -fsSL --proto '=https' --tlsv1.2 \
+            "https://cdn.jsdelivr.net/gh/grindinggear/skilltree-export@550fb34ae7fca9ec4d760a2ac845bb2ba1032ec3/data.json" \
+            -o data/tree/poe1-3.30.json
+          echo "9686b969bbd744a77f13eeadc57bb71be5032b0ed22be1ee4dbf2025649ccab0  data/tree/poe1-3.30.json" | sha256sum -c -
           ls -lh data/tree
 
-      - name: 取流放 2 天赋树并裁剪素材字段
+      - name: 取流放 2 天赋树并裁剪素材字段（固定 commit）
         run: |
-          curl -fsSL "https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/dev/src/TreeData/0_5/tree.json" -o /tmp/poe2-raw.json
+          set -euo pipefail
+          curl -fsSL --proto '=https' --tlsv1.2 \
+            "https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/e7b50fa682e5617aa930bbdbd293f9acb36c1842/src/TreeData/0_5/tree.json" \
+            -o /tmp/poe2-raw.json
+          echo "90b866d0f76aff2c215da0384eb8c46f7cc2fd37c3663fea1e8b161c167a2a35  /tmp/poe2-raw.json" | sha256sum -c -
           jq 'with_entries(select(.key|IN("tree","classes","groups","nodes","constants","min_x","max_x","min_y","max_y")))
               | .nodes |= map_values(del(.nodeOverlay,.activeEffectImage,.connectionArt,.ddsCoords,.skill,.icon,.iconPath))' \
             /tmp/poe2-raw.json > data/tree/poe2-0.5.json
           ls -lh data/tree
 
-      - name: 复用旧站的解析器与基底表
-        run: |
-          base="https://raw.githubusercontent.com/DOMDDW/exile-cn/main"
-          for f in lib/item-parser.js lib/affix-data.js lib/pricing.js lib/store.js data/bases.json; do
-            curl -fsSL "$base/$f" -o "$f" && echo "ok $f"
-          done
-
       - name: 提交
         run: |
+          set -euo pipefail
           git config user.name "poe-companion-bot"
           git config user.email "bot@users.noreply.github.com"
-          git add -A data lib
-          if git diff --cached --quiet; then echo "无变更"; else git commit -m "chore: 生成天赋树数据与解析器"; git push; fi
+          git add -A data/tree
+          if git diff --cached --quiet; then
+            echo "无变更"
+          else
+            git commit -m "chore: 更新天赋树数据"
+            git push
+          fi

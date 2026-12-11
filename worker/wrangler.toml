@@ -4,5 +4,7 @@ compatibility_date = "2026-01-01"
 
 [vars]
 DEFAULT_LEAGUE = ""
-# ALLOW_ORIGIN = "https://domddw.github.io"
-# 需要限制调用方时：wrangler secret put PROXY_TOKEN，前端设置里再填同一个 token
+# 只允许线上站点来源；使用自定义域名时改成实际 origin，不要长期保留 "*"。
+ALLOW_ORIGIN = "https://domddw.github.io"
+# 需要限制调用方时：wrangler secret put PROXY_TOKEN，前端请求带 Authorization: Bearer <token>
+# 注意：前端当前没有填 token 的输入框；启用前需同步改 lib/market.js。

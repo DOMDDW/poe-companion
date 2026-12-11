@@ -2,6 +2,7 @@ name: publish-gh-pages
 
 # 把 main 的内容原样推一份到 gh-pages 分支，供 Pages 以“分支 + 根目录”方式发布。
 # 注意：Pages 发布源必须选 gh-pages 分支（选 main 会带上 .github 与工作流）。
+# 如果已经改用 deploy-pages（GitHub Actions 发布），本工作流可以删除，gh-pages 分支也可以停用。
 on:
   push:
     branches: [main]
@@ -10,16 +11,22 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: publish-gh-pages
+  cancel-in-progress: true
+
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
       - name: 推送到 gh-pages
         run: |
+          set -euo pipefail
           git config user.name "poe-companion-bot"
           git config user.email "bot@users.noreply.github.com"
           git checkout --orphan gh-pages-tmp

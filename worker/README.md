@@ -23,4 +23,5 @@ wrangler deploy
 ## 注意
 
 - PoE1 的 poe.ninja 路径已验证；PoE2 的经济接口路径不稳定，Worker 会多路径尝试，全部失败返回 502 并带上游状态，前端显示「取不到行情」，不会编价。
-- 想让站点看起来更专一，可设 `ALLOW_ORIGIN` 限制来源；想防滥用可 `wrangler secret put PROXY_TOKEN`，但前端目前发的是匿名请求（未带 token），要同时改 lib/market.js 的请求头。
+- `wrangler.toml` 默认只允许 `https://domddw.github.io` 这个来源；换自定义域名时改 `ALLOW_ORIGIN`，不要长期保留 `*`。
+- 想进一步防滥用可 `wrangler secret put PROXY_TOKEN`，但前端目前发的是匿名请求（未带 token），要同时改 `lib/market.js` 的请求头。
