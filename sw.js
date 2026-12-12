@@ -1,7 +1,7 @@
 // 离线缓存：只在安全上下文注册（https / localhost）
-const CACHE = "poe-companion-v3";
+const CACHE = "poe-companion-v4";
 const CORE = [
-  "./", "./index.html", "./style.css", "./app.js",
+  "./", "./index.html", "./style.css", "./app.js", "./register-sw.js",
   "./lib/tree.js", "./lib/pob.js", "./lib/price.js", "./lib/market.js",
   "./lib/store.js", "./lib/item-parser.js", "./lib/pricing.js", "./lib/affix-data.js",
   "./data/bases.json", "./manifest.json", "./icons/icon.svg"
