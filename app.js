@@ -13,6 +13,7 @@ import {
   getCurrency, freshness
 } from "./lib/market.js";
 import { store, exportAll, importAll } from "./lib/store.js";
+import { calcBuild, health, buildPanels, apiBase, setApiBase } from "./lib/calc.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -33,6 +34,9 @@ let basesJson = null;
 let market = null;              // 行情视图（未配代理时为 null）
 let currentBuild = null;        // 导入/新建的构筑
 let rows = [];                  // 装备行：{ id, text, quick, chaos, source, note, override }
+const LAST_KEY = "pobcalc.last";
+let lastCode = "";              // 最近一次导入的原始分享码，供「精确计算」复用
+try { lastCode = localStorage.getItem(LAST_KEY) || ""; } catch {}
 
 // ---------------- 启动 ----------------
 async function boot() {
@@ -40,6 +44,7 @@ async function boot() {
   bindGameSwitch();
   bindBuild();
   bindTree();
+  bindCalc();
   bindMore();
 
   market = await loadMarket(game);
@@ -102,6 +107,11 @@ function bindBuild() {
   };
   $("#btn-reprice").onclick = () => { priceAll({ force: true }); };
   $("#btn-copy-json").onclick = copyList;
+  $("#btn-goto-calc").onclick = () => {
+    document.querySelector('.tab[data-view="calc"]').click();
+    if (lastCode) { $("#calc-input").value = lastCode; runCalc(lastCode); }
+    else toast("先导入一份构筑");
+  };
   $("#btn-save").onclick = saveBuild;
   $("#btn-export").onclick = () => {
     const stamp = new Date().toISOString().slice(0, 10);
@@ -134,6 +144,8 @@ async function doImport() {
   if (!r.ok) { setImportStatus("导入失败：" + r.error); toast("导入失败"); return; }
 
   currentBuild = r.build;
+  lastCode = picked.code;
+  try { localStorage.setItem(LAST_KEY, lastCode); } catch {}
   if (r.build.game && r.build.game !== game) {
     game = r.build.game;
     saveSettings({ game });
@@ -664,6 +676,130 @@ function renderProxyStatus(extra, isError) {
   if (!marketEnabled()) { el.textContent = "未配置代理：全部为离线估算。"; el.style.color = "var(--dim)"; return; }
   el.textContent = extra || (market ? `已配置：${proxyBase()}` : "已配置代理端点，尚未成功拉取行情。");
   el.style.color = isError ? "var(--err)" : "var(--dim)";
+}
+
+// ---------------- 精确计算（后端 PoB 内核） ----------------
+function bindCalc() {
+  $("#calc-api").value = apiBase();
+  if (lastCode) $("#calc-input").value = lastCode;
+  $("#btn-calc-settings").onclick = () => {
+    const box = $("#calc-settings");
+    box.hidden = !box.hidden;
+    $("#calc-api").value = apiBase();
+  };
+  $("#btn-calc-save").onclick = () => {
+    setApiBase($("#calc-api").value);
+    $("#calc-test-status").textContent = apiBase() ? `已保存：${apiBase()}` : "已清空，使用同源 /calc";
+  };
+  $("#btn-calc-test").onclick = async () => {
+    setApiBase($("#calc-api").value);
+    const el = $("#calc-test-status");
+    el.textContent = "连接中…";
+    try {
+      const h = await health();
+      el.textContent = h.ok ? `连接正常 · 内核：${h.engine || "PoB"}` : "服务返回异常";
+      el.style.color = h.ok ? "var(--ok)" : "var(--err)";
+    } catch (e) {
+      el.textContent = "连接失败：" + (e.message || e);
+      el.style.color = "var(--err)";
+    }
+  };
+  $("#btn-calc").onclick = () => runCalc($("#calc-input").value);
+  $("#btn-calc-current").onclick = () => {
+    if (!lastCode) { setCalcStatus("还没有导入过构筑，先粘分享码或去「构筑」页导入。", true); return; }
+    $("#calc-input").value = lastCode;
+    runCalc(lastCode);
+  };
+}
+
+function setCalcStatus(msg, isError) {
+  const el = $("#calc-status");
+  el.textContent = msg;
+  el.style.color = isError ? "var(--err)" : "var(--dim)";
+}
+
+async function runCalc(input) {
+  const picked = extractCode(input);
+  if (picked.kind === "empty") { setCalcStatus("先粘一份 PoB 分享码。", true); return; }
+  if (picked.kind === "unknown") { setCalcStatus("识别不了这段内容，需要 PoB 完整分享码。", true); return; }
+  if (picked.kind === "short") { setCalcStatus("短码（pobb.in）需服务端换码，先用 PoB 里的完整长码。", true); return; }
+  const isPoe2 = game === "poe2";
+  if (isPoe2) setCalcStatus("流放 2 走 PoB2 内核，首次计算要冷启动，约 15–30 秒。", false);
+
+  const btn = $("#btn-calc");
+  btn.disabled = true;
+  const origin = $("#calc-status").textContent;
+  setCalcStatus(isPoe2 ? "流放 2 内核预热中，最长约 30 秒…" : "正在让 PoB 内核结算…");
+  $("#calc-result").hidden = false;
+  $("#calc-panels").innerHTML = '<div class="card calc-card"><div class="calc-loading"><span class="spinner"></span>计算中，冷启动约 5 秒（流放 2 约 30 秒）</div></div>';
+  $("#calc-title").textContent = "计算中…";
+  $("#calc-meta").textContent = "";
+  $("#calc-skill").textContent = "—";
+  $("#calc-dps").textContent = "—";
+  $("#calc-sub").innerHTML = "";
+
+  try {
+    const r = await calcBuild(picked.code, { game });
+    renderCalc(r);
+    setCalcStatus(`已完成 · ${new Date().toLocaleTimeString("zh-CN")}`, false);
+    lastCode = picked.code;
+    try { localStorage.setItem(LAST_KEY, lastCode); } catch {}
+  } catch (e) {
+    $("#calc-panels").innerHTML = `<div class="card calc-card"><div class="calc-err">计算失败：${esc(e.message || e)}</div></div>`;
+    $("#calc-title").textContent = "计算失败";
+    setCalcStatus("计算失败：" + (e.message || e), true);
+    if (!origin) setCalcStatus("计算失败：" + (e.message || e), true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+const CLASS_CN = {
+  Scion: "贵族", Marauder: "野蛮人", Ranger: "游侠", Witch: "女巫", Duelist: "决斗者",
+  Templar: "圣堂武僧", Shadow: "暗影", Assassin: "刺客", Guardian: "守护者", Chieftain: "酋长",
+  Berserker: "狂战士", Deadeye: "神射手", Pathfinder: "追猎者", Raider: "侠客", Occultist: "秘术家",
+  Elementalist: "元素使", Necromancer: "死灵师", Slayer: "处刑者", Gladiator: "角斗士",
+  Champion: "冠军", Inquisitor: "审判官", Hierophant: "圣宗", Trickster: "诡术师", Saboteur: "破坏者",
+  Ascendant: "贵族升华", Juggernaut: "勇士"
+};
+const cnClass = (s) => (s ? CLASS_CN[s] || s : "");
+
+function renderCalc(r) {
+  const b = r.build || {};
+  $("#calc-title").textContent = b.name || currentBuild?.title || "已导入构筑";
+  $("#calc-meta").textContent = [
+    cnClass(b.class),
+    b.ascendancy && b.ascendancy !== "None" ? cnClass(b.ascendancy) : "",
+    b.level ? b.level + " 级" : "",
+    gameInfo(r.game || game).label
+  ].filter(Boolean).join(" · ");
+  $("#calc-skill").textContent = b.mainSkill || "主技能未识别";
+
+  const s = r.stats || {};
+  const dps = s.TotalDPS;
+  $("#calc-dps").textContent = !Number.isFinite(dps) || dps <= 0
+    ? "0"
+    : dps >= 1000 ? Math.round(dps).toLocaleString("zh-CN") : dps.toFixed(1);
+
+  const sub = [];
+  if (Number.isFinite(s.Life)) sub.push(`<span>生命 <b>${Math.round(s.Life).toLocaleString("zh-CN")}</b></span>`);
+  if (Number.isFinite(s.EnergyShield)) sub.push(`<span>护盾 <b>${Math.round(s.EnergyShield).toLocaleString("zh-CN")}</b></span>`);
+  if (Number.isFinite(s.TotalEHP)) sub.push(`<span>EHP <b>${Math.round(s.TotalEHP).toLocaleString("zh-CN")}</b></span>`);
+  if (Number.isFinite(s.CombinedDPS)) sub.push(`<span>组合 DPS <b>${s.CombinedDPS >= 1000 ? Math.round(s.CombinedDPS).toLocaleString("zh-CN") : s.CombinedDPS.toFixed(1)}</b></span>`);
+  $("#calc-sub").innerHTML = sub.join("");
+
+  const panels = buildPanels(s);
+  $("#calc-panels").innerHTML = panels.map((g) => `
+    <div class="card calc-card">
+      <h4>${esc(g.title)}</h4>
+      ${g.note ? `<p class="note">${esc(g.note)}</p>` : ""}
+      <div class="calc-grid">
+        ${g.rows.map((row) => `<div class="calc-item${["TotalDPS", "TotalEHP", "Life", "EnergyShield"].includes(row.key) ? " hot" : ""}">
+          <span class="k">${esc(row.label)}</span>
+          <span class="v">${esc(row.value)}</span>
+        </div>`).join("")}
+      </div>
+    </div>`).join("");
 }
 // ---------------- 入口 ----------------
 boot();
